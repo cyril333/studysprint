@@ -18,6 +18,7 @@ import StudentSchedule from './pages/StudentSchedule';
 import AdminDashboard from './pages/AdminDashboard';
 import AdminUsers from './pages/AdminUsers';
 import AdminModeration from './pages/AdminModeration';
+import NotFound from './pages/NotFound';
 import './App.css';
 
 // Redirect authenticated users away from login/register
@@ -133,8 +134,8 @@ function AppRoutes() {
         }
       />
 
-      {/* Default redirect */}
-      <Route path="*" element={<Navigate to="/login" replace />} />
+      {/* 404 Not Found */}
+      <Route path="*" element={<NotFound />} />
     </Routes>
   );
 }
