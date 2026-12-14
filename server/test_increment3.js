@@ -1,9 +1,25 @@
 // ============================================================
 // StudySprint - Increment 3 End-to-End Integration Tests
 // ============================================================
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const testDbPath = path.join(os.tmpdir(), `studysprint-increment3-${process.pid}.db`);
+process.env.STUDYSPRINT_DB_PATH = testDbPath;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'studysprint-increment3-test-secret';
+process.env.NODE_ENV = 'test';
+
 require('dotenv').config();
 const express = require('express');
 const db = require('./config/database');
+const bcrypt = require('bcryptjs');
+
+const adminPassword = bcrypt.hashSync('Admin@123', 10);
+db.prepare(`
+  INSERT INTO users (fullName, email, username, password, role, status)
+  VALUES (?, ?, ?, ?, 'admin', 'active')
+`).run('Test Administrator', 'admin@studysprint.com', 'admin', adminPassword);
 
 const app = express();
 app.use(express.json());
@@ -200,6 +216,11 @@ const server = app.listen(PORT, '127.0.0.1', async () => {
     console.error('Test suite error:', err);
     process.exitCode = 1;
   } finally {
-    server.close();
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+    for (const suffix of ['', '-shm', '-wal']) {
+      const file = `${testDbPath}${suffix}`;
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
   }
 });

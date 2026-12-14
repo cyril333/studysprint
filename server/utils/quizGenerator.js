@@ -30,10 +30,14 @@ function shuffleArray(arr) {
 
 /**
  * Call Gemini API if GEMINI_API_KEY is configured in environment.
+ * Enforces an AbortController connect/read timeout so slow responses never hang.
  */
-async function generateWithGemini(noteTitle, noteContent, count) {
-  const apiKey = process.env.GEMINI_API_KEY;
+async function generateWithGemini(noteTitle, noteContent, count, options = {}) {
+  const apiKey = options.apiKey !== undefined ? options.apiKey : process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
+
+  const timeoutMs = options.timeoutMs || Number(process.env.GEMINI_TIMEOUT_MS) || 12000;
+  const apiUrl = options.apiUrl || `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
 
   const prompt = `You are StudySprint AI. Given the following student study notes titled "${noteTitle}", generate:
 1. A concise 2-3 sentence summary of the notes.
@@ -55,34 +59,47 @@ Respond ONLY with valid JSON matching this exact structure:
 Study Notes:
 ${noteContent.slice(0, 12000)}`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json' }
-    })
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  if (!response.ok) {
-    throw new Error(`Gemini API returned ${response.status}`);
+  try {
+    const response = await fetch(apiUrl, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json' }
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Gemini API returned HTTP ${response.status}`);
+    }
+
+    const data = await response.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) throw new Error('Empty response from Gemini API');
+
+    const parsed = JSON.parse(rawText);
+    if (!Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+      throw new Error('Invalid questions format from Gemini API');
+    }
+
+    return {
+      provider: 'gemini-api',
+      fallbackUsed: false,
+      summary: parsed.summary || '',
+      questions: parsed.questions.slice(0, count)
+    };
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      throw new Error(`Gemini API request timed out after ${timeoutMs}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const data = await response.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) throw new Error('Empty response from Gemini API');
-
-  const parsed = JSON.parse(rawText);
-  if (!Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-    throw new Error('Invalid questions format from Gemini API');
-  }
-
-  return {
-    provider: 'gemini-api',
-    summary: parsed.summary || '',
-    questions: parsed.questions.slice(0, count)
-  };
 }
 
 /**
@@ -226,18 +243,28 @@ function generateLocallyFromNotes(noteTitle, noteContent, count = 10) {
 /**
  * Main entry point: generates a quiz of >= 10 questions from note content.
  */
-async function generateQuizFromNote(noteTitle, noteContent, count = 10) {
+async function generateQuizFromNote(noteTitle, noteContent, count = 10, options = {}) {
   const safeCount = Math.max(10, Math.min(Number(count) || 10, 20));
+  const apiKey = options.apiKey !== undefined ? options.apiKey : process.env.GEMINI_API_KEY;
 
-  if (process.env.GEMINI_API_KEY) {
+  if (apiKey) {
     try {
-      return await generateWithGemini(noteTitle, noteContent, safeCount);
+      return await generateWithGemini(noteTitle, noteContent, safeCount, options);
     } catch (err) {
-      console.warn('[QuizGenerator] External LLM failed, falling back to local NLP engine:', err.message);
+      console.error('[Gemini API Error]', err.message);
+      const fallback = generateLocallyFromNotes(noteTitle, noteContent, safeCount);
+      return {
+        ...fallback,
+        fallbackUsed: true,
+        warning: 'External AI service is unavailable or timed out; generated quiz using built-in NLP engine.'
+      };
     }
   }
 
-  return generateLocallyFromNotes(noteTitle, noteContent, safeCount);
+  return {
+    ...generateLocallyFromNotes(noteTitle, noteContent, safeCount),
+    fallbackUsed: false
+  };
 }
 
 module.exports = { generateQuizFromNote };

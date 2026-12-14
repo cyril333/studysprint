@@ -2,12 +2,11 @@
 // StudySprint - Forgot Password Page
 // ============================================================
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
-import { FiMail, FiArrowLeft, FiKey, FiCheckCircle, FiExternalLink } from 'react-icons/fi';
+import { FiMail, FiArrowLeft, FiKey, FiCheckCircle } from 'react-icons/fi';
 
 export default function ForgotPassword() {
-  const navigate = useNavigate();
   const [loginInput, setLoginInput] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -54,25 +53,9 @@ export default function ForgotPassword() {
             </div>
 
             <div className="token-preview-card" style={{ marginTop: '1rem', padding: '1rem', background: 'var(--surface)', border: '1px solid var(--hairline)' }}>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-                <strong>Account:</strong> {resetData.email}
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0' }}>
+                If an account matches, check your email for a secure, single-use reset link. In local development without email configured, check the backend terminal. The link expires after 30 minutes.
               </p>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-                Single-use security token generated (valid for {resetData.expiresIn}):
-              </p>
-              <div style={{ wordBreak: 'break-all', fontFamily: 'var(--font-mono)', fontSize: '0.78rem', background: '#ffffff', padding: '0.6rem', border: '1px solid var(--hairline)', marginBottom: '1rem' }}>
-                {resetData.token}
-              </div>
-
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => navigate(resetData.resetUrl)}
-                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-              >
-                <FiKey size={18} />
-                <span>Continue to Set New Password</span>
-              </button>
             </div>
           </div>
         ) : (

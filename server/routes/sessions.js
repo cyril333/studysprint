@@ -4,6 +4,7 @@
 const express = require('express');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
+const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 
 const router = express.Router();
 
@@ -12,16 +13,23 @@ router.use(authenticate);
 // ── GET /api/sessions ───────────────────────────────────────
 router.get('/', (req, res) => {
   try {
+    const { page, limit, offset } = parsePagination(req.query, 25);
+    const total = db.prepare('SELECT COUNT(*) as count FROM study_sessions WHERE userId = ?').get(req.user.id).count;
+
     const sessions = db.prepare(
       `SELECT ss.*, s.name as subjectName, t.name as topicName
        FROM study_sessions ss
        LEFT JOIN subjects s ON ss.subjectId = s.id
        LEFT JOIN topics t ON ss.topicId = t.id
        WHERE ss.userId = ?
-       ORDER BY ss.scheduledAt ASC`
-    ).all(req.user.id);
+       ORDER BY ss.scheduledAt ASC
+       LIMIT ? OFFSET ?`
+    ).all(req.user.id, limit, offset);
 
-    res.json({ sessions });
+    res.json({
+      sessions,
+      pagination: buildPaginationMeta(page, limit, total)
+    });
   } catch (error) {
     console.error('[Get Sessions Error]', error);
     res.status(500).json({ message: 'Failed to load study sessions.' });
@@ -36,10 +44,49 @@ router.post('/', (req, res) => {
     if (!title || !title.trim() || !scheduledAt) {
       return res.status(400).json({ message: 'Session title and scheduled date/time are required.' });
     }
+    if (title.trim().length > 200) {
+      return res.status(400).json({ message: 'Session title must not exceed 200 characters.' });
+    }
 
     const dur = Number(durationMinutes);
     if (isNaN(dur) || dur < 10 || dur > 480) {
       return res.status(400).json({ message: 'Duration must be between 10 and 480 minutes.' });
+    }
+
+    const parsedScheduledAt = new Date(scheduledAt);
+    if (Number.isNaN(parsedScheduledAt.getTime())) {
+      return res.status(400).json({ message: 'Scheduled date/time is invalid.' });
+    }
+
+    if (subjectId) {
+      const ownedSubject = db.prepare('SELECT id FROM subjects WHERE id = ? AND userId = ?').get(subjectId, req.user.id);
+      if (!ownedSubject) {
+        return res.status(404).json({ message: 'Subject not found.' });
+      }
+    }
+
+    if (topicId) {
+      const ownedTopic = subjectId
+        ? db.prepare('SELECT id FROM topics WHERE id = ? AND subjectId = ? AND userId = ?').get(topicId, subjectId, req.user.id)
+        : db.prepare('SELECT id FROM topics WHERE id = ? AND userId = ?').get(topicId, req.user.id);
+      if (!ownedTopic) {
+        return res.status(404).json({ message: 'Topic not found.' });
+      }
+    }
+
+    const startMs = parsedScheduledAt.getTime();
+    const endMs = startMs + dur * 60 * 1000;
+    const existingSessions = db.prepare(
+      "SELECT scheduledAt, durationMinutes FROM study_sessions WHERE userId = ? AND status = 'planned'"
+    ).all(req.user.id);
+    const overlaps = existingSessions.some((session) => {
+      const existingStart = new Date(session.scheduledAt).getTime();
+      if (Number.isNaN(existingStart)) return false;
+      const existingEnd = existingStart + Number(session.durationMinutes || 45) * 60 * 1000;
+      return startMs < existingEnd && endMs > existingStart;
+    });
+    if (overlaps) {
+      return res.status(409).json({ message: 'This study session overlaps with another planned session.' });
     }
 
     const result = db.prepare(
