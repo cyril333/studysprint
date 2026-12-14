@@ -121,9 +121,18 @@ npm install
 Create a `.env` file inside the `server/` folder:
 ```env
 PORT=5000
-JWT_SECRET=studysprint_jwt_secret_key_2026_secure
+JWT_SECRET=replace_with_a_long_random_secret
 JWT_EXPIRES_IN=24h
+CLIENT_URL=http://localhost:5173
+
+GEMINI_API_KEY=
+GEMINI_TIMEOUT_MS=12000
+EMAIL_API_KEY=
+EMAIL_API_URL=https://api.resend.com/emails
+EMAIL_FROM=StudySprint <noreply@studysprint.local>
+EMAIL_TIMEOUT_MS=8000
 ```
+In local development, password-reset links are written to the backend terminal when email delivery is not configured or is unavailable. The reset token is never returned by the API or shown in the browser. Configure the email provider for production.
 
 ### 4. Seed the Admin Account
 ```bash
@@ -154,6 +163,16 @@ npm install
 npm run dev
 ```
 The app will open at `http://localhost:5173`
+
+### 8. Run Automated Backend Tests
+From the repository root:
+```bash
+cd server
+npm test           # Run Project Hardening test suite (16 tests)
+npm run test:inc3  # Run Increment 3 core features test suite (19/19 tests)
+npm run test:inc2  # Run Increment 2 profile & password test suite (13/13 tests)
+```
+Each test suite uses a temporary SQLite database and removes it when finished.
 
 ---
 

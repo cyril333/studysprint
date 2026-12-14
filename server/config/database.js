@@ -4,7 +4,9 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 
-const dbPath = path.join(__dirname, '..', 'studysprint.db');
+const dbPath = process.env.STUDYSPRINT_DB_PATH
+  ? path.resolve(process.env.STUDYSPRINT_DB_PATH)
+  : path.join(__dirname, '..', 'studysprint.db');
 const db = new Database(dbPath);
 
 // Enable WAL mode for better performance
@@ -128,6 +130,64 @@ db.exec(`
     FOREIGN KEY (subjectId) REFERENCES subjects(id) ON DELETE SET NULL,
     FOREIGN KEY (topicId) REFERENCES topics(id) ON DELETE SET NULL
   );
+
+  CREATE TRIGGER IF NOT EXISTS validate_subject_insert
+  BEFORE INSERT ON subjects
+  BEGIN
+    SELECT CASE WHEN length(trim(NEW.name)) = 0 OR length(NEW.name) > 150
+      THEN RAISE(ABORT, 'Invalid subject name') END;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS validate_subject_update
+  BEFORE UPDATE OF name ON subjects
+  BEGIN
+    SELECT CASE WHEN length(trim(NEW.name)) = 0 OR length(NEW.name) > 150
+      THEN RAISE(ABORT, 'Invalid subject name') END;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS validate_topic_insert
+  BEFORE INSERT ON topics
+  BEGIN
+    SELECT CASE WHEN length(trim(NEW.name)) = 0 OR length(NEW.name) > 100
+      THEN RAISE(ABORT, 'Invalid topic name') END;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS validate_note_insert
+  BEFORE INSERT ON notes
+  BEGIN
+    SELECT CASE
+      WHEN length(trim(NEW.title)) = 0 OR length(NEW.title) > 200
+        THEN RAISE(ABORT, 'Invalid note title')
+      WHEN length(trim(NEW.content)) = 0 OR length(NEW.content) > 50000
+        THEN RAISE(ABORT, 'Invalid note content')
+    END;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS validate_session_insert
+  BEFORE INSERT ON study_sessions
+  BEGIN
+    SELECT CASE
+      WHEN length(trim(NEW.title)) = 0 OR length(NEW.title) > 200
+        THEN RAISE(ABORT, 'Invalid session title')
+      WHEN NEW.durationMinutes < 10 OR NEW.durationMinutes > 480
+        THEN RAISE(ABORT, 'Invalid session duration')
+      WHEN NEW.status NOT IN ('planned', 'completed', 'cancelled')
+        THEN RAISE(ABORT, 'Invalid session status')
+    END;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS validate_quiz_attempt_insert
+  BEFORE INSERT ON quiz_attempts
+  BEGIN
+    SELECT CASE
+      WHEN NEW.score < 0 OR NEW.score > NEW.totalQuestions
+        THEN RAISE(ABORT, 'Invalid quiz attempt score')
+      WHEN NEW.totalQuestions < 1
+        THEN RAISE(ABORT, 'Invalid quiz question count')
+      WHEN NEW.percentage < 0 OR NEW.percentage > 100
+        THEN RAISE(ABORT, 'Invalid quiz percentage')
+    END;
+  END;
 `);
 
 // Safely ensure bio column exists on users table

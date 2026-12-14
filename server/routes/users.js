@@ -6,6 +6,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/database');
 const { authenticate, authorize } = require('../middleware/auth');
+const { JWT_SECRET, JWT_EXPIRES_IN } = require('../config/env');
+const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 
 const router = express.Router();
 
@@ -50,16 +52,25 @@ router.put('/profile', (req, res) => {
     if (trimmedFullName.length < 2) {
       return res.status(400).json({ message: 'Full name must be at least 2 characters.' });
     }
+    if (trimmedFullName.length > 100) {
+      return res.status(400).json({ message: 'Full name must not exceed 100 characters.' });
+    }
 
     // Validate email format
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(trimmedEmail)) {
       return res.status(400).json({ message: 'Please provide a valid email address.' });
     }
+    if (trimmedEmail.length > 254) {
+      return res.status(400).json({ message: 'Email must not exceed 254 characters.' });
+    }
 
     // Validate username format
     if (trimmedUsername.length < 3) {
       return res.status(400).json({ message: 'Username must be at least 3 characters.' });
+    }
+    if (trimmedUsername.length > 30) {
+      return res.status(400).json({ message: 'Username must not exceed 30 characters.' });
     }
     const usernameRegex = /^[a-zA-Z0-9_]+$/;
     if (!usernameRegex.test(trimmedUsername)) {
@@ -93,8 +104,8 @@ router.put('/profile', (req, res) => {
     // Issue refreshed token
     const token = jwt.sign(
       { id: updatedUser.id, username: updatedUser.username, role: updatedUser.role },
-      process.env.JWT_SECRET || 'studysprint_jwt_secret_key_2026_secure',
-      { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRES_IN }
     );
 
     res.json({
@@ -122,6 +133,9 @@ router.put('/change-password', (req, res) => {
 
     if (newPassword.length < 8) {
       return res.status(400).json({ message: 'New password must be at least 8 characters long.' });
+    }
+    if (newPassword.length > 128) {
+      return res.status(400).json({ message: 'New password must not exceed 128 characters.' });
     }
 
     if (newPassword !== confirmNewPassword) {
@@ -162,14 +176,20 @@ router.put('/change-password', (req, res) => {
 // ── ADMIN ONLY ROUTES ────────────────────────────────────────
 
 // ── GET /api/users ──────────────────────────────────────────
-// Returns all users (admin only). Used for the Admin Dashboard.
+// Returns all users (admin only) with pagination.
 router.get('/', authorize('admin'), (req, res) => {
   try {
-    const users = db.prepare(
-      'SELECT id, fullName, email, username, role, status, createdAt FROM users ORDER BY createdAt DESC'
-    ).all();
+    const { page, limit, offset } = parsePagination(req.query, 50);
+    const total = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
 
-    res.json({ users });
+    const users = db.prepare(
+      'SELECT id, fullName, email, username, role, status, createdAt FROM users ORDER BY createdAt DESC LIMIT ? OFFSET ?'
+    ).all(limit, offset);
+
+    res.json({
+      users,
+      pagination: buildPaginationMeta(page, limit, total)
+    });
   } catch (error) {
     console.error('[Get Users Error]', error);
     res.status(500).json({ message: 'Server error.' });

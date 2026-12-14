@@ -3,8 +3,7 @@
 // ============================================================
 const jwt = require('jsonwebtoken');
 const db = require('../config/database');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'studysprint_jwt_secret_key_2026_secure';
+const { JWT_SECRET } = require('../config/env');
 
 // ── Verify JWT Token ────────────────────────────────────────
 // Ensures the request has a valid authentication token and active user.

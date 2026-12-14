@@ -6,6 +6,7 @@ const multer = require('multer');
 const pdfParse = require('pdf-parse');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
+const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 
 const router = express.Router();
 const upload = multer({
@@ -52,12 +53,15 @@ router.post('/extract-pdf', upload.single('file'), async (req, res) => {
 });
 
 // ── GET /api/subjects ───────────────────────────────────────
-// Lists all subjects for the current user along with their topics and notes.
+// Lists subjects for the current user (paginated) along with their topics and notes.
 router.get('/', (req, res) => {
   try {
+    const { page, limit, offset } = parsePagination(req.query, 25);
+    const total = db.prepare('SELECT COUNT(*) as count FROM subjects WHERE userId = ?').get(req.user.id).count;
+
     const subjects = db.prepare(
-      'SELECT * FROM subjects WHERE userId = ? ORDER BY createdAt DESC'
-    ).all(req.user.id);
+      'SELECT * FROM subjects WHERE userId = ? ORDER BY createdAt DESC LIMIT ? OFFSET ?'
+    ).all(req.user.id, limit, offset);
 
     const topicsStmt = db.prepare(
       'SELECT * FROM topics WHERE subjectId = ? AND userId = ? ORDER BY createdAt ASC'
@@ -74,7 +78,10 @@ router.get('/', (req, res) => {
       return { ...subj, topics };
     });
 
-    res.json({ subjects: enriched });
+    res.json({
+      subjects: enriched,
+      pagination: buildPaginationMeta(page, limit, total)
+    });
   } catch (error) {
     console.error('[Get Subjects Error]', error);
     res.status(500).json({ message: 'Failed to load subjects.' });
@@ -87,6 +94,19 @@ router.post('/', (req, res) => {
     const { name, code = '', description = '' } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Subject name is required.' });
+    }
+    if (name.trim().length > 150) {
+      return res.status(400).json({ message: 'Subject name must not exceed 150 characters.' });
+    }
+    if (code.trim().length > 50 || description.trim().length > 1000) {
+      return res.status(400).json({ message: 'Subject code or description exceeds the allowed length.' });
+    }
+
+    const duplicate = db.prepare(
+      'SELECT id FROM subjects WHERE userId = ? AND lower(name) = lower(?)'
+    ).get(req.user.id, name.trim());
+    if (duplicate) {
+      return res.status(409).json({ message: 'A subject with this name already exists.' });
     }
 
     const result = db.prepare(
@@ -107,6 +127,12 @@ router.put('/:id', (req, res) => {
     const { name, code = '', description = '' } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Subject name is required.' });
+    }
+    if (name.trim().length > 150) {
+      return res.status(400).json({ message: 'Subject name must not exceed 150 characters.' });
+    }
+    if (code.trim().length > 50 || description.trim().length > 1000) {
+      return res.status(400).json({ message: 'Subject code or description exceeds the allowed length.' });
     }
 
     const existing = db.prepare('SELECT * FROM subjects WHERE id = ? AND userId = ?').get(req.params.id, req.user.id);
@@ -149,10 +175,20 @@ router.post('/:subjectId/topics', (req, res) => {
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Topic name is required.' });
     }
+    if (name.trim().length > 100) {
+      return res.status(400).json({ message: 'Topic name must not exceed 100 characters.' });
+    }
 
     const subject = db.prepare('SELECT id FROM subjects WHERE id = ? AND userId = ?').get(req.params.subjectId, req.user.id);
     if (!subject) {
       return res.status(404).json({ message: 'Subject not found.' });
+    }
+
+    const duplicateTopic = db.prepare(
+      'SELECT id FROM topics WHERE subjectId = ? AND userId = ? AND lower(name) = lower(?)'
+    ).get(req.params.subjectId, req.user.id, name.trim());
+    if (duplicateTopic) {
+      return res.status(409).json({ message: 'A topic with this name already exists in the subject.' });
     }
 
     const result = db.prepare(
@@ -173,6 +209,9 @@ router.put('/topics/:topicId', (req, res) => {
     const { name } = req.body;
     if (!name || !name.trim()) {
       return res.status(400).json({ message: 'Topic name is required.' });
+    }
+    if (name.trim().length > 100) {
+      return res.status(400).json({ message: 'Topic name must not exceed 100 characters.' });
     }
 
     const existing = db.prepare('SELECT id FROM topics WHERE id = ? AND userId = ?').get(req.params.topicId, req.user.id);
@@ -212,6 +251,12 @@ router.post('/topics/:topicId/notes', (req, res) => {
     if (!title || !title.trim() || !content || !content.trim()) {
       return res.status(400).json({ message: 'Note title and content are required.' });
     }
+    if (title.trim().length > 200) {
+      return res.status(400).json({ message: 'Note title must not exceed 200 characters.' });
+    }
+    if (content.trim().length > 50000) {
+      return res.status(400).json({ message: 'Note content must not exceed 50,000 characters.' });
+    }
 
     if (content.trim().length < 20) {
       return res.status(400).json({ message: 'Note content must be at least 20 characters.' });
@@ -220,6 +265,13 @@ router.post('/topics/:topicId/notes', (req, res) => {
     const topic = db.prepare('SELECT id FROM topics WHERE id = ? AND userId = ?').get(req.params.topicId, req.user.id);
     if (!topic) {
       return res.status(404).json({ message: 'Topic not found.' });
+    }
+
+    const duplicateNote = db.prepare(
+      'SELECT id FROM notes WHERE topicId = ? AND userId = ? AND lower(title) = lower(?)'
+    ).get(req.params.topicId, req.user.id, title.trim());
+    if (duplicateNote) {
+      return res.status(409).json({ message: 'A note with this title already exists in the topic.' });
     }
 
     const result = db.prepare(
@@ -240,6 +292,12 @@ router.put('/notes/:noteId', (req, res) => {
     const { title, content } = req.body;
     if (!title || !title.trim() || !content || !content.trim()) {
       return res.status(400).json({ message: 'Note title and content are required.' });
+    }
+    if (title.trim().length > 200) {
+      return res.status(400).json({ message: 'Note title must not exceed 200 characters.' });
+    }
+    if (content.trim().length > 50000) {
+      return res.status(400).json({ message: 'Note content must not exceed 50,000 characters.' });
     }
 
     const existing = db.prepare('SELECT id FROM notes WHERE id = ? AND userId = ?').get(req.params.noteId, req.user.id);
