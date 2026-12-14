@@ -6,6 +6,7 @@ const db = require('../config/database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { authenticate } = require('../middleware/auth');
+const { JWT_SECRET, JWT_EXPIRES_IN } = require('../config/env');
 
 const router = express.Router();
 
@@ -46,14 +47,23 @@ router.put('/', (req, res) => {
     if (trimmedFullName.length < 2) {
       return res.status(400).json({ message: 'Full name must be at least 2 characters.' });
     }
+    if (trimmedFullName.length > 100) {
+      return res.status(400).json({ message: 'Full name must not exceed 100 characters.' });
+    }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(trimmedEmail)) {
       return res.status(400).json({ message: 'Please provide a valid email address.' });
     }
+    if (trimmedEmail.length > 254) {
+      return res.status(400).json({ message: 'Email must not exceed 254 characters.' });
+    }
 
     if (trimmedUsername.length < 3) {
       return res.status(400).json({ message: 'Username must be at least 3 characters.' });
+    }
+    if (trimmedUsername.length > 30) {
+      return res.status(400).json({ message: 'Username must not exceed 30 characters.' });
     }
     const usernameRegex = /^[a-zA-Z0-9_]+$/;
     if (!usernameRegex.test(trimmedUsername)) {
@@ -82,8 +92,8 @@ router.put('/', (req, res) => {
 
     const token = jwt.sign(
       { id: updatedUser.id, username: updatedUser.username, role: updatedUser.role },
-      process.env.JWT_SECRET || 'studysprint_jwt_secret_key_2026_secure',
-      { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRES_IN }
     );
 
     res.json({
@@ -110,6 +120,9 @@ router.put('/password', (req, res) => {
 
     if (newPassword.length < 8) {
       return res.status(400).json({ message: 'New password must be at least 8 characters long.' });
+    }
+    if (newPassword.length > 128) {
+      return res.status(400).json({ message: 'New password must not exceed 128 characters.' });
     }
 
     if (newPassword !== confirmNewPassword) {

@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const db = require('../config/database');
 const { authenticate } = require('../middleware/auth');
 const { generateQuizFromNote } = require('../utils/quizGenerator');
+const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 
 const router = express.Router();
 
@@ -19,6 +20,12 @@ router.post('/generate', async (req, res) => {
     const { noteId, questionCount = 10 } = req.body;
     if (!noteId) {
       return res.status(400).json({ message: 'Please select a note to generate a quiz from.' });
+    }
+    if (!Number.isInteger(Number(noteId)) || Number(noteId) <= 0) {
+      return res.status(400).json({ message: 'A valid note ID is required.' });
+    }
+    if (!Number.isInteger(Number(questionCount)) || Number(questionCount) < 10 || Number(questionCount) > 20) {
+      return res.status(400).json({ message: 'Question count must be between 10 and 20.' });
     }
 
     const note = db.prepare(
@@ -44,9 +51,10 @@ router.post('/generate', async (req, res) => {
     const durationMs = Date.now() - startTime;
 
     res.json({
-      message: 'Quiz draft generated successfully.',
+      message: generated.warning || 'Quiz draft generated successfully.',
       generationTimeMs: durationMs,
       provider: generated.provider,
+      fallbackUsed: Boolean(generated.fallbackUsed),
       draft: {
         noteId: note.id,
         title: `${note.title} — Practice Quiz`,
@@ -71,6 +79,15 @@ router.post('/', (req, res) => {
     if (!noteId || !title || !title.trim()) {
       return res.status(400).json({ message: 'Note ID and quiz title are required.' });
     }
+    if (!Number.isInteger(Number(noteId)) || Number(noteId) <= 0) {
+      return res.status(400).json({ message: 'A valid note ID is required.' });
+    }
+    if (title.trim().length > 200) {
+      return res.status(400).json({ message: 'Quiz title must not exceed 200 characters.' });
+    }
+    if (summary.length > 5000) {
+      return res.status(400).json({ message: 'Quiz summary must not exceed 5,000 characters.' });
+    }
 
     if (!Array.isArray(questions) || questions.length < 1) {
       return res.status(400).json({ message: 'Quiz must contain at least 1 question.' });
@@ -81,10 +98,23 @@ router.post('/', (req, res) => {
       return res.status(404).json({ message: 'Associated note not found.' });
     }
 
+    const duplicateQuiz = db.prepare(
+      'SELECT id FROM quizzes WHERE noteId = ? AND userId = ? AND lower(title) = lower(?)'
+    ).get(noteId, req.user.id, title.trim());
+    if (duplicateQuiz) {
+      return res.status(409).json({ message: 'A quiz with this title already exists for the selected note.' });
+    }
+
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (!q.prompt || !q.prompt.trim() || !Array.isArray(q.options) || q.options.length < 2) {
         return res.status(400).json({ message: `Question ${i + 1} is incomplete.` });
+      }
+      if (q.prompt.trim().length > 1000) {
+        return res.status(400).json({ message: `Question ${i + 1} exceeds the allowed prompt length.` });
+      }
+      if (q.options.length > 6 || q.options.some((option) => String(option).length > 500)) {
+        return res.status(400).json({ message: `Question ${i + 1} has invalid answer options.` });
       }
       if (typeof q.correctIndex !== 'number' || q.correctIndex < 0 || q.correctIndex >= q.options.length) {
         return res.status(400).json({ message: `Question ${i + 1} has an invalid correct answer index.` });
@@ -128,9 +158,12 @@ router.post('/', (req, res) => {
 });
 
 // ── GET /api/quizzes ────────────────────────────────────────
-// Lists all quizzes created by the logged-in student with attempt counts & best score.
+// Lists quizzes created by the logged-in student (paginated) with attempt counts & best score.
 router.get('/', (req, res) => {
   try {
+    const { page, limit, offset } = parsePagination(req.query, 20);
+    const total = db.prepare('SELECT COUNT(*) as count FROM quizzes WHERE userId = ?').get(req.user.id).count;
+
     const quizzes = db.prepare(
       `SELECT q.*, n.title as noteTitle, t.name as topicName, s.name as subjectName,
               (SELECT COUNT(*) FROM questions WHERE quizId = q.id) as questionCount,
@@ -141,10 +174,14 @@ router.get('/', (req, res) => {
        JOIN topics t ON n.topicId = t.id
        JOIN subjects s ON t.subjectId = s.id
        WHERE q.userId = ?
-       ORDER BY q.createdAt DESC`
-    ).all(req.user.id, req.user.id, req.user.id);
+       ORDER BY q.createdAt DESC
+       LIMIT ? OFFSET ?`
+    ).all(req.user.id, req.user.id, req.user.id, limit, offset);
 
-    res.json({ quizzes });
+    res.json({
+      quizzes,
+      pagination: buildPaginationMeta(page, limit, total)
+    });
   } catch (error) {
     console.error('[List Quizzes Error]', error);
     res.status(500).json({ message: 'Failed to load quizzes.' });
@@ -302,6 +339,12 @@ router.post('/:id/attempt', (req, res) => {
 
     if (!answers || typeof answers !== 'object') {
       return res.status(400).json({ message: 'Submitted answers are required.' });
+    }
+
+    for (const [questionId, selectedIndex] of Object.entries(answers)) {
+      if (!Number.isInteger(Number(questionId)) || !Number.isInteger(Number(selectedIndex))) {
+        return res.status(400).json({ message: 'Answers contain an invalid question or option index.' });
+      }
     }
 
     let score = 0;

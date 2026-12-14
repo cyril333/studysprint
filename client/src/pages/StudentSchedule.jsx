@@ -10,6 +10,7 @@ export default function StudentSchedule() {
   const [sessions, setSessions] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
 
@@ -49,6 +50,8 @@ export default function StudentSchedule() {
 
   const handleCreateSession = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     try {
       await api.post('/sessions', {
         title: form.title,
@@ -63,6 +66,8 @@ export default function StudentSchedule() {
       fetchData();
     } catch (err) {
       showAlert('error', err.response?.data?.message || 'Could not schedule session.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -187,7 +192,9 @@ export default function StudentSchedule() {
             </div>
 
             <div className="form-actions">
-              <button type="submit" className="btn-primary btn-inline">Save Session</button>
+              <button type="submit" className="btn-primary btn-inline" disabled={submitting}>
+                {submitting ? 'Saving...' : 'Save Session'}
+              </button>
               <button type="button" className="btn-secondary" onClick={() => setShowForm(false)}>Cancel</button>
             </div>
           </form>

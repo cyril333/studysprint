@@ -41,10 +41,7 @@ export default function ResetPassword() {
       const response = await api.get(`/auth/verify-reset-token/${tokenToVerify.trim()}`);
       if (response.data.valid) {
         setTokenVerified(true);
-        setAccountInfo({
-          email: response.data.email,
-          username: response.data.username
-        });
+        setAccountInfo(null);
       }
     } catch (err) {
       setTokenVerified(false);
